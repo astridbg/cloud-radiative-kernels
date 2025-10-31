@@ -19,8 +19,8 @@ from datetime import date
 # define necessary information
 # =============================================
 
-# datadir = "../../data/"
-datadir = "/home/zelinka1/git/cloud-radiative-kernels/data/"
+datadir = "../data/"
+#datadir = "/home/zelinka1/git/cloud-radiative-kernels/data/"
 
 # Define a python dictionary containing the sections of the histogram to consider
 # These are the same as in Zelinka et al, GRL, 2016
@@ -36,17 +36,23 @@ lon_axis = xc.create_axis("lon", LON)
 output_grid = xc.create_grid(x=lon_axis, y=lat_axis)
 
 ###########################################################################
-def get_amip_data(filepath,exp,var, lev=None):
+def get_amip_data(filepath,exp,var, timeslice=None, lev=None):
     # load in cmip data using the appropriate function for the experiment/mip
     print('  '+var)#, end=",")
 
     filename = filepath[exp]
-    if 'amip' in exp:
-        tslice = slice("1983-01", "2008-12")  # we only want this portion of the amip run (overlap with all AMIPs and ISCCP)
-    elif 'piClim' in exp: # for the piClim-4xCO2 or sstClim4xCO2 exps:
-        tslice = slice(None,None)
-    elif 'sstClim' in exp:
-        tslice = slice(None,None)
+    if timeslice:
+        print('time slicin')
+        tslice = timeslice
+    else:
+        if 'amip' in exp:
+            tslice = slice("1983-01", "2008-12")  # we only want this portion of the amip run (overlap with all AMIPs and ISCCP)
+        elif 'piClim' in exp: # for the piClim-4xCO2 or sstClim4xCO2 exps:
+            tslice = slice(None,None)
+        elif 'sstClim' in exp:
+            tslice = slice(None,None)
+        else:
+            tslice = slice(None,None)
 
     if var=='clisccp' and 'GISS-E2-1-G' in filename[var] and 'amip' in filename[var]:
         print('Dealing with the bad clisccp metadata in GISS-E2-1-G')
@@ -64,7 +70,6 @@ def get_amip_data(filepath,exp,var, lev=None):
         
     else:
         f = xc.open_mfdataset(filename[var], chunks={"lat": -1, "lon": -1, "time": -1}).load()
-    
     
     if lev:
         f = f.sel(time=tslice, plev=lev)
@@ -91,31 +96,45 @@ def get_amip_data(filepath,exp,var, lev=None):
     output = avg.regridder.horizontal(
         var, output_grid, tool="xesmf", method="bilinear", extrap_method="inverse_dist"
     )
-
     return output
 
 
 ###########################################################################
-def get_model_data(filepath):
+def get_model_data(filepath, timeslice=None):
     # Read in data, regrid
     
-    # input filepath is a dictionary containing paths to the data, filepath[exp][var] 
+    # input filepath is a dictionary containing paths to the data, filepath[exp][var]
+
+    # Optional timeslicing for different experiments
+    if timeslice:
+        timeslice_list = None
+        if len(timeslice) == 2:
+            timeslice_list = timeslice
+            timeslice = timeslice_list[0]
+            print('Timeslice exp 1: ', timeslice)
+    else:
+        timeslice_list = None
 
     # Load in regridded monthly mean climatologies from control and perturbed simulation
     variables = ["tas", "rsdscs", "rsuscs", "clisccp"]
     exps = list(filepath.keys())
     exp = exps[0]
-    print(exp)    
+    print(exp)   
     ctl = []
     for var in variables:
-        ctl.append(get_amip_data(filepath,exp,var))
+        ctl.append(get_amip_data(filepath,exp,var,timeslice))
     ctl = xr.merge(ctl)
+
+    # Optional timeslicing for different experiments
+    if timeslice_list:
+        timeslice = timeslice_list[1]
+        print('Timeslice exp 2: ', timeslice)
 
     exp = exps[1]
     print(exp)
     fut = []
     for var in variables:
-        fut.append(get_amip_data(filepath,exp,var))
+        fut.append(get_amip_data(filepath,exp,var,timeslice))
     fut = xr.merge(fut)
     
     # set tau,plev to consistent field
@@ -136,12 +155,12 @@ def get_model_data(filepath):
 
 
 ###########################################################################
-def get_CRK_data(filepath):
+def get_CRK_data(filepath, timeslice=None):
     # Read in data, regrid
-
+    print(timeslice)
     # Load in regridded monthly mean climatologies from control and perturbed simulation
     print("get data")
-    ctl, fut = get_model_data(filepath)
+    ctl, fut = get_model_data(filepath, timeslice)
     print("get LW and SW kernel")
     CRKs = get_kernel_regrid(ctl)
 
@@ -488,9 +507,10 @@ def tile_uneven(data, data_to_match):
     return rep_data
 
 ###########################################################################
-def CloudRadKernel(filepath,rapidAdj = False):
-    
-    (ctl_clisccp,fut_clisccp,CRKs,dTs) = get_CRK_data(filepath)
+def CloudRadKernel(filepath,rapidAdj = False, timeslice=None):
+    print(timeslice)
+
+    (ctl_clisccp,fut_clisccp,CRKs,dTs) = get_CRK_data(filepath, timeslice)
 
     if rapidAdj: # if doing rapid adjustments instead of feedbacks, do not normalize by ∆T
         dTs = 1
